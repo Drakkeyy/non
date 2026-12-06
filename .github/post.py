@@ -1,4 +1,4 @@
-import json, os, re, urllib.request
+import base64, json, os, re, uuid, urllib.request
 from datetime import datetime
 
 def api(path):
@@ -6,6 +6,12 @@ def api(path):
         headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"],
                  "Accept": "application/vnd.github+json", "User-Agent": "post-update"})
     return json.load(urllib.request.urlopen(req))
+
+def fetch(url, accept="*/*", auth=True):
+    h = {"Accept": accept, "User-Agent": "post-update"}
+    if auth:
+        h["Authorization"] = "Bearer " + os.environ["GH_TOKEN"]
+    return urllib.request.urlopen(urllib.request.Request(url, headers=h)).read()
 
 ev = json.load(open(os.environ["GITHUB_EVENT_PATH"]))
 rel = ev.get("release") or api("releases/latest")
@@ -33,6 +39,10 @@ def section_of(h):
     if "chang" in h or "mov" in h: return "changed"
     return "new"
 text = (rel.get("body") or "").replace("\r", "")
+# (2026-12-06) pictures: ![..](url) or <img src="url"> in the notes are shown as the post's picture, not as text
+IMG_RE = r'!\[[^\]]*\]\((\S+?)\)|<img[^>]*src="([^"]+)"[^>]*>'
+note_imgs = [a or b for a, b in re.findall(IMG_RE, text)]
+text = re.sub(IMG_RE, "", text)
 items = []   # (section, text)
 cur = None
 for line in text.split("\n"):
@@ -87,8 +97,42 @@ embed = {
     "footer": {"text": "Suite"},
     "timestamp": when,
 }
-data = json.dumps({"embeds": [embed]}).encode()
-req = urllib.request.Request(os.environ["WEBHOOK"], data=data,
-                             headers={"Content-Type": "application/json", "User-Agent": "post-update"})
+# (2026-12-06) the post's picture, sent along with the post (the repo is private, so Discord can't fetch a link):
+# 1) a picture uploaded to the release (png/jpg/gif/webp), 2) the first picture in the notes, 3) .github/banner.png
+IMG_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp")
+img, img_name = None, "update.png"
+try:
+    shots = [a for a in rel.get("assets", []) if a.get("name", "").lower().endswith(IMG_EXT)]
+    if shots:
+        img = fetch(shots[0]["url"], "application/octet-stream"); img_name = shots[0]["name"]
+    elif note_imgs:
+        u = note_imgs[0]
+        try:
+            img = fetch(u)
+        except Exception:
+            img = fetch(u, auth=False)
+        img_name = "update" + (os.path.splitext(u.split("?")[0])[1].lower() if u.split("?")[0].lower().endswith(IMG_EXT) else ".png")
+    else:
+        for nm in ("banner.png", "banner.jpg", "banner.gif", "banner.webp"):
+            try:
+                img = base64.b64decode(api("contents/.github/" + nm)["content"]); img_name = nm; break
+            except Exception:
+                pass
+except Exception as e:
+    print("No picture:", e); img = None
+img_name = re.sub(r"[^\w.-]", "_", img_name)
+
+if img:
+    embed["image"] = {"url": "attachment://" + img_name}
+    b = uuid.uuid4().hex
+    body = ("--%s\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n" % b).encode()
+    body += json.dumps({"embeds": [embed]}).encode()
+    body += ("\r\n--%s\r\nContent-Disposition: form-data; name=\"files[0]\"; filename=\"%s\"\r\nContent-Type: application/octet-stream\r\n\r\n" % (b, img_name)).encode()
+    body += img + ("\r\n--%s--\r\n" % b).encode()
+    req = urllib.request.Request(os.environ["WEBHOOK"], data=body,
+                                 headers={"Content-Type": "multipart/form-data; boundary=" + b, "User-Agent": "post-update"})
+else:
+    req = urllib.request.Request(os.environ["WEBHOOK"], data=json.dumps({"embeds": [embed]}).encode(),
+                                 headers={"Content-Type": "application/json", "User-Agent": "post-update"})
 urllib.request.urlopen(req)
 print("Posted:", title)
