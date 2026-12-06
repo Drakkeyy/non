@@ -1,0 +1,53 @@
+name: Post update
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post the update to Discord
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          ev = json.load(open(os.environ["GITHUB_EVENT_PATH"]))
+          rel = ev.get("release")
+          if not rel:
+              req = urllib.request.Request(
+                  "https://api.github.com/repos/%s/releases/latest" % os.environ["REPO"],
+                  headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"],
+                           "Accept": "application/vnd.github+json", "User-Agent": "post-update"})
+              rel = json.load(urllib.request.urlopen(req))
+          title = (rel.get("name") or rel.get("tag_name") or "New update").strip()
+          lines = [l.strip() for l in (rel.get("body") or "").replace("\r", "").split("\n") if l.strip()]
+          out = []
+          for l in lines:
+              if l[:2] in ("- ", "* "):
+                  l = l[2:]
+              out.append("• " + l)
+          desc = "\n".join(out) or "No notes for this update."
+          if len(desc) > 3900:
+              desc = desc[:3900] + "\n..."
+          embed = {
+              "title": (title + " is out")[:256],
+              "description": "**What's new**\n" + desc,
+              "color": 0xD97757,
+              "footer": {"text": "Open Premiere Pro and Suite will offer the update"},
+              "timestamp": rel.get("published_at") or rel.get("created_at"),
+          }
+          data = json.dumps({"username": "Suite", "embeds": [embed]}).encode()
+          req = urllib.request.Request(os.environ["WEBHOOK"], data=data,
+                                       headers={"Content-Type": "application/json", "User-Agent": "post-update"})
+          urllib.request.urlopen(req)
+          print("Posted:", title)
+          PY
