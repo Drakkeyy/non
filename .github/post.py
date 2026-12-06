@@ -22,34 +22,47 @@ try:
 except Exception:
     pass
 
-# split the notes into one change per bullet
+# split the notes into one change per bullet. (2026-12-06) Headings in the notes sort the bullets into sections:
+# "## New", "## Changed", "## Removed", "## Fixed" (no heading: New, and lines starting "Fix" go to Fixed, as before)
+SECTIONS = [("new", "\u2728 **New & improved**"), ("changed", "\U0001F501 **Changed**"),
+            ("removed", "\U0001F5D1\uFE0F **Removed**"), ("fixed", "\U0001F6E0\uFE0F **Fixes**")]
+def section_of(h):
+    h = h.lower()
+    if "remov" in h: return "removed"
+    if "fix" in h or "bug" in h: return "fixed"
+    if "chang" in h or "mov" in h: return "changed"
+    return "new"
 text = (rel.get("body") or "").replace("\r", "")
-items = []
+items = []   # (section, text)
+cur = None
 for line in text.split("\n"):
-    line = re.sub(r"^\s*([-*•]|\d+[.)])\s+", "", line).strip()
-    if not line or line.startswith("#"):
+    raw = line.strip()
+    if raw.startswith("#"):
+        cur = section_of(raw.lstrip("#").strip())
+        continue
+    line = re.sub(r"^\s*([-*\u2022]|\d+[.)])\s+", "", line).strip()
+    if not line:
         continue
     for part in re.split(r"(?<=;)\s+|(?<=\.)\s+(?=[A-Z])", line):
         part = part.strip().rstrip(";").strip()
         if part.endswith(".") and not part.endswith(".."):
             part = part[:-1]
         if part:
-            items.append(part[0].upper() + part[1:])
+            sec = cur or ("fixed" if re.match(r"(?i)^(fix|fixed|fixes|bug)\b", part) else "new")
+            items.append((sec, part[0].upper() + part[1:]))
 
 def fmt(s):
     m = re.match(r"^([A-Z][\w+&' -]{1,24}):\s+(.+)$", s)
-    return "**%s** — %s" % (m.group(1), m.group(2)) if m else s
+    return "**%s** \u2014 %s" % (m.group(1), m.group(2)) if m else s
 
-fixes = [i for i in items if re.match(r"(?i)^(fix|fixed|fixes|bug)\b", i)]
-news = [i for i in items if i not in fixes]
 parts = []
-if news:
-    parts.append("✨ **New & improved**\n" + "\n".join("• " + fmt(i) for i in news))
-if fixes:
-    parts.append("\U0001F6E0️ **Fixes**\n" + "\n".join("• " + fmt(i) for i in fixes))
+for key, head in SECTIONS:
+    rows = [t for sec, t in items if sec == key]
+    if rows:
+        parts.append(head + "\n" + "\n".join("\u2022 " + fmt(i) for i in rows))
 desc = "\n\n".join(parts) or "Small improvements and fixes."
 if len(desc) > 3900:
-    desc = desc[:3900] + "\n…"
+    desc = desc[:3900] + "\n\u2026"
 
 fields = [{"name": "Version", "value": "`%s`" % (tag or title), "inline": True}]
 if prev:
