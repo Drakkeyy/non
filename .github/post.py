@@ -74,7 +74,7 @@ embed = {
     "footer": {"text": "Suite"},
     "timestamp": when,
 }
-data = json.dumps({"username": "Suite", "embeds": [embed]}).encode()
+data = json.dumps({"embeds": [embed]}).encode()
 req = urllib.request.Request(os.environ["WEBHOOK"], data=data,
                              headers={"Content-Type": "application/json", "User-Agent": "post-update"})
 urllib.request.urlopen(req)
