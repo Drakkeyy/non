@@ -98,7 +98,8 @@ embed = {
     "timestamp": when,
 }
 # (2026-12-06) the post's picture, sent along with the post (the repo is private, so Discord can't fetch a link):
-# 1) a picture uploaded to the release (png/jpg/gif/webp), 2) the first picture in the notes, 3) .github/banner.png
+# 1) a picture uploaded to the release (png/jpg/gif/webp), 2) the first picture in the notes,
+# 3) .github/updates/<version>.png (a picture of what changed, made for that update), 4) .github/banner.png
 IMG_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp")
 img, img_name = None, "update.png"
 try:
@@ -113,9 +114,10 @@ try:
             img = fetch(u, auth=False)
         img_name = "update" + (os.path.splitext(u.split("?")[0])[1].lower() if u.split("?")[0].lower().endswith(IMG_EXT) else ".png")
     else:
-        for nm in ("banner.png", "banner.jpg", "banner.gif", "banner.webp"):
+        # the update's own picture (.github/updates/<version>.png), else a general banner
+        for nm in ["updates/%s%s" % (tag, e) for e in IMG_EXT] + ["banner" + e for e in IMG_EXT]:
             try:
-                img = base64.b64decode(api("contents/.github/" + nm)["content"]); img_name = nm; break
+                img = base64.b64decode(api("contents/.github/" + nm)["content"]); img_name = nm.split("/")[-1]; break
             except Exception:
                 pass
 except Exception as e:
